@@ -41,6 +41,9 @@ public class JsAnalyzer {
             "([\"'`])((?:api|v[0-9]{1,2}|graphql|admin|auth|oauth|internal|debug)/[a-zA-Z0-9_\\-./:@?=&%{}$]{1,180}"
                     + "|[a-zA-Z0-9_\\-./]{1,150}\\.(?:json|php|jsp|asp|aspx|do|action)(?:\\?[a-zA-Z0-9_\\-=&%{}$]*)?)\\1"
     );
+    private static final Pattern TEMPLATE_LITERAL_ENDPOINT_PATTERN = Pattern.compile(
+            "`((?:(?:https?:|wss?:)?//(?:\\$\\{[^}`\\r\\n]{1,60}\\}|[a-zA-Z0-9._:\\-]{1,120})|\\$\\{[^}`\\r\\n]{1,60}\\}|\\.\\.?|)/(?:[a-zA-Z0-9_\\-./:@?=&%]|\\$\\{[^}`\\r\\n]{1,80}\\}){1,240})`"
+    );
 
     private static final Pattern SOURCE_MAP_PATTERN = Pattern.compile(
             "//[#@]\\s*sourceMappingURL=([^\\s'\"]+)"
@@ -142,7 +145,8 @@ public class JsAnalyzer {
             "callback", "jsonp", "file", "filename", "filepath", "path", "dir", "folder",
             "template", "page", "view", "include", "doc", "document", "cmd", "exec",
             "command", "query", "search", "filter", "sort", "order", "id", "user_id",
-            "userid", "account_id", "accountid", "uid", "email", "username", "role",
+            "userid", "account_id", "accountid", "uid", "productid", "product_id",
+            "itemid", "item_id", "orderid", "order_id", "email", "username", "role",
             "roles", "admin", "isadmin", "is_admin", "debug", "test", "dev", "token",
             "csrf", "state", "nonce", "code", "key", "secret", "origin", "host",
             "proxy", "webhook", "endpoint", "src", "href"
@@ -269,6 +273,23 @@ public class JsAnalyzer {
                         resolved,
                         sourceUrl,
                         snippet(body, apiPathMatcher.start(), apiPathMatcher.end()),
+                        authCookie,
+                        authHeader
+                ));
+            }
+        }
+
+        Matcher templateMatcher = TEMPLATE_LITERAL_ENDPOINT_PATTERN.matcher(body);
+        while (templateMatcher.find()) {
+            String candidate = templateMatcher.group(1);
+            if (!isNoisyEndpoint(candidate)) {
+                String resolved = UrlResolver.resolve(sourceUrl, candidate);
+                addFinding(unique, new Finding(
+                        FindingCategory.ENDPOINT,
+                        candidate,
+                        resolved,
+                        sourceUrl,
+                        snippet(body, templateMatcher.start(), templateMatcher.end()),
                         authCookie,
                         authHeader
                 ));
@@ -520,8 +541,11 @@ public class JsAnalyzer {
             }
         }
 
-        // Filter comment-like slash prefixes such as "// something"
-        return candidate.startsWith("//") && candidate.length() > 2 && !Character.isLetterOrDigit(candidate.charAt(2));
+        // Filter comment-like slash prefixes such as "// something", while allowing "//${host}/..."
+        return candidate.startsWith("//")
+                && candidate.length() > 2
+                && candidate.charAt(2) != '$'
+                && !Character.isLetterOrDigit(candidate.charAt(2));
     }
 
     private static boolean isPlaceholderSecret(String value) {

@@ -3,11 +3,21 @@ package com.scout;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Safe URI resolution and validation helpers without external dependencies.
  */
 public final class UrlResolver {
+
+    private static final Pattern DYNAMIC_HOST_PREFIX = Pattern.compile(
+            "^(?:(?:https?|wss?):)?//\\$\\{[^}]{1,60}\\}(/.*)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DYNAMIC_ORIGIN_PREFIX = Pattern.compile(
+            "^\\$\\{[^}]{1,60}\\}(/.*)$"
+    );
 
     private static final Set<String> DESTRUCTIVE_PATH_SEGMENTS = Set.of(
             "logout", "log-out", "signout", "sign-out", "logoff",
@@ -40,9 +50,18 @@ public final class UrlResolver {
         if (trimmed.isEmpty()) {
             return "";
         }
+        Matcher dynamicHost = DYNAMIC_HOST_PREFIX.matcher(trimmed);
+        if (dynamicHost.matches()) {
+            trimmed = dynamicHost.group(1);
+        } else {
+            Matcher dynamicOrigin = DYNAMIC_ORIGIN_PREFIX.matcher(trimmed);
+            if (dynamicOrigin.matches()) {
+                trimmed = dynamicOrigin.group(1);
+            }
+        }
         String sanitized = trimmed
-                .replaceAll("\\$\\{[^}]{1,40}\\}", "1")
-                .replaceAll("\\{[^}]{1,40}\\}", "1");
+                .replaceAll("\\$\\{[^}]{1,80}\\}", "1")
+                .replaceAll("\\{[^}]{1,60}\\}", "1");
 
         String lower = sanitized.toLowerCase(Locale.ROOT);
         if (lower.startsWith("http://") || lower.startsWith("https://")

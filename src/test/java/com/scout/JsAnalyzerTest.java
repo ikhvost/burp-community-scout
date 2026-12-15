@@ -182,4 +182,35 @@ class JsAnalyzerTest {
 
         assertTrue(endpoints.isEmpty());
     }
+
+    @Test
+    void extractsDynamicHostAndOriginTemplateLiteralsAndIgnoresMessageTemplates() {
+        String js = """
+                const handleResponse = (target) => (response) => {
+                    if (response.error) {
+                        showErrorMessage(target, `Failed to get price: ${response.type}: ${response.error} (${response.code})`);
+                    }
+                };
+                const loadPricing = (productId) => {
+                    const url = new URL(location);
+                    fetch(`//${url.host}/api/products/${encodeURIComponent(productId)}/price`)
+                        .then(res => res.json());
+                };
+                const callUsers = (id) => fetch(`${location.origin}/api/v1/users/${id}`);
+                """;
+
+        List<Finding> endpoints = analyzer.analyze(SOURCE, js, "", "").stream()
+                .filter(f -> f.category() == FindingCategory.ENDPOINT)
+                .toList();
+
+        assertTrue(endpoints.stream().anyMatch(f ->
+                "//${url.host}/api/products/${encodeURIComponent(productId)}/price".equals(f.value())
+                        && "https://target.tld/api/products/1/price".equals(f.resolvedUrl())
+        ));
+        assertTrue(endpoints.stream().anyMatch(f ->
+                "${location.origin}/api/v1/users/${id}".equals(f.value())
+                        && "https://target.tld/api/v1/users/1".equals(f.resolvedUrl())
+        ));
+        assertFalse(endpoints.stream().anyMatch(f -> f.value().contains("Failed to get price")));
+    }
 }

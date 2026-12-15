@@ -103,6 +103,14 @@ class UrlResolverTest {
                 "https://app.example.com/api/v1/users/1",
                 UrlResolver.resolve(BASE, "/api/v1/users/{id}")
         );
+        assertEquals(
+                "https://app.example.com/api/products/1/price",
+                UrlResolver.resolve(BASE, "//${url.host}/api/products/${encodeURIComponent(productId)}/price")
+        );
+        assertEquals(
+                "https://app.example.com/api/v1/users/1",
+                UrlResolver.resolve(BASE, "${location.origin}/api/v1/users/${id}")
+        );
     }
 
     @Test
