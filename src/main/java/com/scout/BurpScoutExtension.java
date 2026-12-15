@@ -163,6 +163,9 @@ public class BurpScoutExtension implements BurpExtension {
                 MimeType stated = resp.statedMimeType();
                 MimeType inferred = resp.inferredMimeType();
                 String contentType = resp.hasHeader("Content-Type") ? resp.headerValue("Content-Type") : "";
+                if (isBinaryOrIgnoredAsset(url, stated, inferred, contentType)) {
+                    continue;
+                }
                 String cookie = req.hasHeader("Cookie") ? req.headerValue("Cookie") : "";
                 String auth = req.hasHeader("Authorization") ? req.headerValue("Authorization") : "";
                 analyzePayload(url, resp.bodyToString(), stated, inferred, contentType, cookie, auth, true, true);
@@ -437,15 +440,41 @@ public class BurpScoutExtension implements BurpExtension {
         MimeType stated = resp.statedMimeType();
         MimeType inferred = resp.inferredMimeType();
         String contentType = resp.hasHeader("Content-Type") ? resp.headerValue("Content-Type") : "";
-        String body = resp.bodyToString();
 
+        if (status >= 300 && status < 400 && resp.hasHeader("Location")) {
+            String location = resp.headerValue("Location").trim();
+            scoutTab.updateProbeResult(url, String.valueOf(status), String.valueOf(len), "-> " + location);
+            String resolvedLoc = UrlResolver.resolve(url, location);
+            if (!resolvedLoc.isEmpty()) {
+                Finding redirectFinding = new Finding(
+                        FindingCategory.ENDPOINT,
+                        location,
+                        resolvedLoc,
+                        url,
+                        "Redirect " + status + " -> " + location,
+                        cookie,
+                        auth
+                );
+                List<Finding> list = List.of(redirectFinding);
+                scoutTab.addFindings(list);
+                return list;
+            }
+            return List.of();
+        }
+
+        if (isBinaryOrIgnoredAsset(url, stated, inferred, contentType)) {
+            scoutTab.updateProbeResult(url, String.valueOf(status), String.valueOf(len), shortContentType(contentType, inferred));
+            return List.of();
+        }
+
+        String body = resp.bodyToString();
         boolean isHtml = isHtmlAsset(stated, inferred, contentType);
         String title = isHtml ? HtmlLinkExtractor.extractPageTitle(body) : "";
         String shortCt = shortContentType(contentType, inferred);
         String info = title.isEmpty() ? shortCt : (shortCt.isEmpty() ? title : shortCt + " | " + title);
 
         scoutTab.updateProbeResult(url, String.valueOf(status), String.valueOf(len), info);
-        return analyzePayload(url, body, stated, inferred, contentType, cookie, auth, false, true);
+        return analyzePayload(url, body, stated, inferred, contentType, cookie, auth, false, false);
     }
 
     private void stopActiveTasks() {
@@ -483,7 +512,7 @@ public class BurpScoutExtension implements BurpExtension {
             boolean force,
             boolean treatGenericAsJs
     ) {
-        if (body == null || body.isBlank()) {
+        if (body == null || body.isBlank() || isBinaryOrIgnoredAsset(url, stated, inferred, contentType)) {
             return List.of();
         }
 
@@ -596,6 +625,42 @@ public class BurpScoutExtension implements BurpExtension {
             return true;
         }
         return isRobotsUrl(url) || isSitemapUrl(url, contentType);
+    }
+
+    private static boolean isBinaryOrIgnoredAsset(
+            String url,
+            MimeType stated,
+            MimeType inferred,
+            String contentType
+    ) {
+        if (UrlResolver.isStaticOrBinaryPath(url)) {
+            return true;
+        }
+        String ct = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
+        if (ct.contains("image/")
+                || ct.contains("audio/")
+                || ct.contains("video/")
+                || ct.contains("font/")
+                || ct.contains("text/css")
+                || ct.contains("application/octet-stream")
+                || ct.contains("application/pdf")
+                || ct.contains("application/zip")) {
+            return true;
+        }
+        return isBinaryMimeType(stated) || isBinaryMimeType(inferred);
+    }
+
+    private static boolean isBinaryMimeType(MimeType mime) {
+        if (mime == null) {
+            return false;
+        }
+        String name = mime.name();
+        return name.startsWith("IMAGE")
+                || name.contains("BINARY")
+                || name.contains("FONT")
+                || name.contains("SOUND")
+                || name.contains("VIDEO")
+                || "CSS".equals(name);
     }
 
     private static boolean isScriptAsset(

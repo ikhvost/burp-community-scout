@@ -86,7 +86,46 @@ class UrlResolverTest {
         assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/logout"));
         assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/auth/sign-out"));
         assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/account/delete"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/image/product.jpg"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/assets/logo.png?v=1"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/styles/main.css"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/fonts/font.woff2"));
         assertFalse(UrlResolver.isSafeToAutoRequest("wss://ws.example.com/stream"));
+    }
+
+    @Test
+    void sanitizesTemplatePlaceholdersWhenResolving() {
+        assertEquals(
+                "https://app.example.com/api/products/1/price",
+                UrlResolver.resolve(BASE, "/api/products/${productId}/price")
+        );
+        assertEquals(
+                "https://app.example.com/api/v1/users/1",
+                UrlResolver.resolve(BASE, "/api/v1/users/{id}")
+        );
+    }
+
+    @Test
+    void deduplicatesLinksAndEndpointsAcrossDifferentSourcePages() {
+        Finding f1 = new Finding(
+                FindingCategory.HTML_LINK,
+                "/my-account",
+                "https://app.example.com/my-account",
+                "https://app.example.com/product?productId=1",
+                "HTML href",
+                "",
+                ""
+        );
+        Finding f2 = new Finding(
+                FindingCategory.HTML_LINK,
+                "/my-account",
+                "https://app.example.com/my-account",
+                "https://app.example.com/product?productId=2",
+                "HTML href",
+                "",
+                ""
+        );
+        assertEquals(f1.dedupeKey(), f2.dedupeKey());
     }
 
     @Test

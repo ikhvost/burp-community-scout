@@ -14,6 +14,14 @@ public final class UrlResolver {
             "delete", "destroy", "drop", "terminate", "revoke"
     );
 
+    private static final Set<String> STATIC_OR_BINARY_EXTENSIONS = Set.of(
+            ".jpg", ".jpeg", ".png", ".gif", ".svg", ".ico", ".webp", ".bmp", ".avif",
+            ".woff", ".woff2", ".ttf", ".eot", ".otf",
+            ".css", ".scss", ".less",
+            ".mp3", ".mp4", ".wav", ".avi", ".mov", ".webm",
+            ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar", ".exe", ".dmg", ".bin"
+    );
+
     private UrlResolver() {
     }
 
@@ -32,12 +40,15 @@ public final class UrlResolver {
         if (trimmed.isEmpty()) {
             return "";
         }
+        String sanitized = trimmed
+                .replaceAll("\\$\\{[^}]{1,40}\\}", "1")
+                .replaceAll("\\{[^}]{1,40}\\}", "1");
 
-        String lower = trimmed.toLowerCase(Locale.ROOT);
+        String lower = sanitized.toLowerCase(Locale.ROOT);
         if (lower.startsWith("http://") || lower.startsWith("https://")
                 || lower.startsWith("ws://") || lower.startsWith("wss://")) {
             try {
-                URI uri = URI.create(trimmed);
+                URI uri = URI.create(sanitized);
                 if (uri.getHost() == null || uri.getHost().isBlank()) {
                     return "";
                 }
@@ -47,10 +58,10 @@ public final class UrlResolver {
             }
         }
 
-        if (trimmed.startsWith("//")) {
+        if (sanitized.startsWith("//")) {
             String scheme = extractScheme(sourceUrl);
             try {
-                URI uri = URI.create(scheme + ":" + trimmed);
+                URI uri = URI.create(scheme + ":" + sanitized);
                 if (uri.getHost() == null || uri.getHost().isBlank()) {
                     return "";
                 }
@@ -69,7 +80,7 @@ public final class UrlResolver {
             if (!baseUri.isAbsolute()) {
                 return "";
             }
-            URI resolved = baseUri.resolve(trimmed).normalize();
+            URI resolved = baseUri.resolve(sanitized).normalize();
             if (resolved.getHost() == null || resolved.getHost().isBlank()) {
                 return "";
             }
@@ -117,11 +128,38 @@ public final class UrlResolver {
     }
 
     /**
+     * Checks whether the URL path ends with a static media/binary/style extension.
+     */
+    public static boolean isStaticOrBinaryPath(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        int q = lower.indexOf('?');
+        int h = lower.indexOf('#');
+        int cut = -1;
+        if (q >= 0 && h >= 0) {
+            cut = Math.min(q, h);
+        } else if (q >= 0) {
+            cut = q;
+        } else if (h >= 0) {
+            cut = h;
+        }
+        String path = cut >= 0 ? lower.substring(0, cut) : lower;
+        for (String ext : STATIC_OR_BINARY_EXTENSIONS) {
+            if (path.endsWith(ext)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Checks whether an HTTP/HTTPS URL is safe for automated GET probing/crawling
-     * (blocks session-terminating or destructive path segments like /logout or /delete).
+     * (blocks session-terminating/destructive path segments and static/binary assets).
      */
     public static boolean isSafeToAutoRequest(String url) {
-        if (!isHttpUrl(url)) {
+        if (!isHttpUrl(url) || isStaticOrBinaryPath(url)) {
             return false;
         }
         try {

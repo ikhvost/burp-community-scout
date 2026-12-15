@@ -58,6 +58,11 @@ public record Finding(
     }
 
     public String dedupeKey() {
+        if (category == FindingCategory.ENDPOINT
+                || category == FindingCategory.HTML_LINK
+                || category == FindingCategory.SOURCEMAP) {
+            return category.name() + "|" + (resolvedUrl.isBlank() ? value : resolvedUrl);
+        }
         return sourceUrl + "|" + category.name() + "|" + value;
     }
 

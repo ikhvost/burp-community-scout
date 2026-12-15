@@ -35,11 +35,11 @@ public class JsAnalyzer {
             "\\b(?:https?|wss?)://[^\\s\"'<>()\\\\`]{3,220}"
     );
     private static final Pattern QUOTED_SLASH_PATH_PATTERN = Pattern.compile(
-            "([\"'`])((?:/|\\.\\.?/)[a-zA-Z0-9_\\-./:@?=&%{}]{2,200})\\1"
+            "([\"'`])((?:/|\\.\\.?/)[a-zA-Z0-9_\\-./:@?=&%{}$]{2,220})\\1"
     );
     private static final Pattern QUOTED_API_PATH_PATTERN = Pattern.compile(
-            "([\"'`])((?:api|v[0-9]{1,2}|graphql|admin|auth|oauth|internal|debug)/[a-zA-Z0-9_\\-./:@?=&%{}]{1,180}"
-                    + "|[a-zA-Z0-9_\\-./]{1,150}\\.(?:json|php|jsp|asp|aspx|do|action)(?:\\?[a-zA-Z0-9_\\-=&%{}]*)?)\\1"
+            "([\"'`])((?:api|v[0-9]{1,2}|graphql|admin|auth|oauth|internal|debug)/[a-zA-Z0-9_\\-./:@?=&%{}$]{1,180}"
+                    + "|[a-zA-Z0-9_\\-./]{1,150}\\.(?:json|php|jsp|asp|aspx|do|action)(?:\\?[a-zA-Z0-9_\\-=&%{}$]*)?)\\1"
     );
 
     private static final Pattern SOURCE_MAP_PATTERN = Pattern.compile(
@@ -127,7 +127,8 @@ public class JsAnalyzer {
             "google-analytics.com", "www.google-analytics.com",
             "googletagmanager.com", "www.googletagmanager.com",
             "fonts.googleapis.com", "fonts.gstatic.com",
-            "npmjs.org", "www.npmjs.org", "github.com/facebook"
+            "npmjs.org", "www.npmjs.org", "github.com/facebook",
+            "ns.adobe.com", "purl.org", "iec.ch", "www.iec.ch"
     );
 
     private static final Set<String> PLACEHOLDER_SECRETS = Set.of(
@@ -479,8 +480,13 @@ public class JsAnalyzer {
         if (candidate.equals("/") || candidate.equals("//") || candidate.length() < 2) {
             return true;
         }
-        if (candidate.contains("<") || candidate.contains(">")
-                || candidate.contains("\n") || candidate.contains("\r")) {
+        for (int i = 0; i < candidate.length(); i++) {
+            char ch = candidate.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                return true;
+            }
+        }
+        if (candidate.contains("<") || candidate.contains(">")) {
             return true;
         }
         if (lower.startsWith("//") && !lower.startsWith("//api") && candidate.contains(" ")) {

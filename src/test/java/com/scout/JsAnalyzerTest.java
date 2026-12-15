@@ -157,4 +157,29 @@ class JsAnalyzerTest {
         assertEquals(h1, h2);
         assertNotEquals(h1, h3);
     }
+
+    @Test
+    void extractsJsTemplateLiteralEndpointsAndResolvesPlaceholders() {
+        String js = "fetch(`/api/products/${productId}/price`).then(r => r.json());";
+
+        List<Finding> endpoints = analyzer.analyze(SOURCE, js, "", "").stream()
+                .filter(f -> f.category() == FindingCategory.ENDPOINT)
+                .toList();
+
+        assertTrue(endpoints.stream().anyMatch(f ->
+                "/api/products/${productId}/price".equals(f.value())
+                        && "https://target.tld/api/products/1/price".equals(f.resolvedUrl())
+        ));
+    }
+
+    @Test
+    void rejectsControlCharsAndBinaryMetadataDomains() {
+        String binaryLike = "http://ns.adobe.com/xap/1.0/\u0000 http://www.iec.ch\u0000IEC http://purl.org/dc/elements/1.1/";
+
+        List<Finding> endpoints = analyzer.analyze(SOURCE, binaryLike, "", "").stream()
+                .filter(f -> f.category() == FindingCategory.ENDPOINT)
+                .toList();
+
+        assertTrue(endpoints.isEmpty());
+    }
 }
