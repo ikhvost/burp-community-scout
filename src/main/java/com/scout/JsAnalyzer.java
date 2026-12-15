@@ -1,4 +1,4 @@
-package com.jsscout;
+package com.scout;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

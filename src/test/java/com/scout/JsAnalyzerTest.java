@@ -1,4 +1,4 @@
-package com.jsscout;
+package com.scout;
 
 import org.junit.jupiter.api.Test;
 

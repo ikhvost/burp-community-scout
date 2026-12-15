@@ -1,4 +1,4 @@
-package com.jsscout;
+package com.scout;
 
 import org.junit.jupiter.api.Test;
 
@@ -77,5 +77,22 @@ class UrlResolverTest {
                 "https://cdn.example.com/app.js",
                 "https://api.example.com/users"
         ));
+    }
+
+    @Test
+    void blocksDestructivePathsInAutoRequestSafetyCheck() {
+        assertTrue(UrlResolver.isSafeToAutoRequest("https://app.example.com/api/v1/users"));
+        assertTrue(UrlResolver.isSafeToAutoRequest("https://app.example.com/admin/settings"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/logout"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/auth/sign-out"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("https://app.example.com/account/delete"));
+        assertFalse(UrlResolver.isSafeToAutoRequest("wss://ws.example.com/stream"));
+    }
+
+    @Test
+    void extractsOriginCorrectly() {
+        assertEquals("https://app.example.com", UrlResolver.originOf("https://APP.example.com/a/b?c=1"));
+        assertEquals("http://localhost:8080", UrlResolver.originOf("http://localhost:8080/login"));
+        assertEquals("", UrlResolver.originOf("/relative"));
     }
 }

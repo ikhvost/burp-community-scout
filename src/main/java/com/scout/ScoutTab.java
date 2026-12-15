@@ -1,4 +1,4 @@
-package com.jsscout;
+package com.scout;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -39,10 +39,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Main Burp Suite tab for Community JS Scout.
+ * Main Burp Suite tab for Scout.
  */
 public class ScoutTab extends JPanel {
 
@@ -53,44 +54,77 @@ public class ScoutTab extends JPanel {
     private final JCheckBox passiveEnabledBox = new JCheckBox("Passive Auto-Scan", true);
     private final JCheckBox onlyInScopeBox = new JCheckBox("Only in Scope", true);
     private final JCheckBox scanInlineScriptsBox = new JCheckBox("Scan Inline HTML <script>", true);
+    private final JCheckBox extractHtmlLinksBox = new JCheckBox("Extract HTML Links", true);
+    private final JCheckBox addToSiteMapBox = new JCheckBox("Add to Site Map", true);
 
+    private final JComboBox<Integer> depthCombo = new JComboBox<>(new Integer[]{1, 2, 3});
     private final JComboBox<String> categoryFilter = new JComboBox<>();
-    private final JTextField searchField = new JTextField(24);
+    private final JTextField searchField = new JTextField(22);
     private final JLabel statsLabel = new JLabel("Showing 0 / 0 | Analyzed files: 0");
-    private final JTextArea detailArea = new JTextArea(6, 80);
+    private final JTextArea detailArea = new JTextArea(7, 80);
 
     private final AtomicInteger analyzedCount = new AtomicInteger(0);
     private volatile String statusSuffix = "";
 
     private final Consumer<Finding> onSendToRepeater;
+    private final Consumer<List<Finding>> onProbeEndpoints;
 
     public ScoutTab(
             Runnable onScanProxyHistory,
             Runnable onClearCache,
-            Consumer<Finding> onSendToRepeater
+            Consumer<Finding> onSendToRepeater,
+            Consumer<List<Finding>> onProbeEndpoints,
+            BiConsumer<List<Finding>, Integer> onStartCrawl,
+            Runnable onStopActiveTasks
     ) {
         super(new BorderLayout(8, 8));
         this.onSendToRepeater = onSendToRepeater;
+        this.onProbeEndpoints = onProbeEndpoints;
 
+        depthCombo.setSelectedItem(2);
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        add(buildTopToolbar(onScanProxyHistory, onClearCache), BorderLayout.NORTH);
+        add(buildTopToolbar(onScanProxyHistory, onClearCache, onStartCrawl, onStopActiveTasks), BorderLayout.NORTH);
         add(buildCenterSplitPane(), BorderLayout.CENTER);
 
         configureTable();
         updateStats();
     }
 
-    private JPanel buildTopToolbar(Runnable onScanProxyHistory, Runnable onClearCache) {
+    private JPanel buildTopToolbar(
+            Runnable onScanProxyHistory,
+            Runnable onClearCache,
+            BiConsumer<List<Finding>, Integer> onStartCrawl,
+            Runnable onStopActiveTasks
+    ) {
         JPanel container = new JPanel();
         container.setLayout(new BoxLayout(container, BoxLayout.Y_AXIS));
 
-        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
+        row1.add(passiveEnabledBox);
+        row1.add(onlyInScopeBox);
+        row1.add(scanInlineScriptsBox);
+        row1.add(extractHtmlLinksBox);
+        row1.add(addToSiteMapBox);
+
+        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
         JButton scanHistoryBtn = new JButton("Scan Proxy History");
+        JButton probeFilteredBtn = new JButton("Probe Filtered");
+        JButton crawlBtn = new JButton("Crawl (Spider)");
+        JButton stopBtn = new JButton("Stop");
         JButton clearBtn = new JButton("Clear");
 
         scanHistoryBtn.addActionListener(e -> {
             setStatusMessage("Scanning Proxy history...");
             onScanProxyHistory.run();
+        });
+        probeFilteredBtn.addActionListener(e -> onProbeEndpoints.accept(getFilteredFindings()));
+        crawlBtn.addActionListener(e -> {
+            Integer depth = (Integer) depthCombo.getSelectedItem();
+            onStartCrawl.accept(getFilteredFindings(), depth == null ? 2 : depth);
+        });
+        stopBtn.addActionListener(e -> {
+            setStatusMessage("Stopping active tasks...");
+            onStopActiveTasks.run();
         });
         clearBtn.addActionListener(e -> {
             tableModel.clear();
@@ -101,13 +135,15 @@ public class ScoutTab extends JPanel {
             updateStats();
         });
 
-        row1.add(passiveEnabledBox);
-        row1.add(onlyInScopeBox);
-        row1.add(scanInlineScriptsBox);
-        row1.add(scanHistoryBtn);
-        row1.add(clearBtn);
+        row2.add(scanHistoryBtn);
+        row2.add(probeFilteredBtn);
+        row2.add(new JLabel("Depth:"));
+        row2.add(depthCombo);
+        row2.add(crawlBtn);
+        row2.add(stopBtn);
+        row2.add(clearBtn);
 
-        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel row3 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
         categoryFilter.addItem("ALL");
         for (FindingCategory category : FindingCategory.values()) {
             categoryFilter.addItem(category.label());
@@ -131,14 +167,15 @@ public class ScoutTab extends JPanel {
             }
         });
 
-        row2.add(new JLabel("Category:"));
-        row2.add(categoryFilter);
-        row2.add(new JLabel("Search:"));
-        row2.add(searchField);
-        row2.add(statsLabel);
+        row3.add(new JLabel("Category:"));
+        row3.add(categoryFilter);
+        row3.add(new JLabel("Search:"));
+        row3.add(searchField);
+        row3.add(statsLabel);
 
         container.add(row1);
         container.add(row2);
+        container.add(row3);
         return container;
     }
 
@@ -154,23 +191,26 @@ public class ScoutTab extends JPanel {
 
         JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         JButton sendRepeaterBtn = new JButton("Send Selected to Repeater");
+        JButton probeSelectedBtn = new JButton("Probe Selected");
         JButton copyFilteredBtn = new JButton("Copy Filtered");
         JButton exportCsvBtn = new JButton("Export CSV");
         JButton exportEndpointsBtn = new JButton("Export Endpoints TXT");
 
         sendRepeaterBtn.addActionListener(e -> sendSelectedFindingToRepeater());
+        probeSelectedBtn.addActionListener(e -> probeSelectedFinding());
         copyFilteredBtn.addActionListener(e -> copyAllFilteredFindings());
         exportCsvBtn.addActionListener(e -> exportCsv());
         exportEndpointsBtn.addActionListener(e -> exportEndpointsTxt());
 
         actionBar.add(sendRepeaterBtn);
+        actionBar.add(probeSelectedBtn);
         actionBar.add(copyFilteredBtn);
         actionBar.add(exportCsvBtn);
         actionBar.add(exportEndpointsBtn);
         detailPanel.add(actionBar, BorderLayout.SOUTH);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tableScroll, detailPanel);
-        splitPane.setResizeWeight(0.72);
+        splitPane.setResizeWeight(0.70);
         return splitPane;
     }
 
@@ -180,14 +220,18 @@ public class ScoutTab extends JPanel {
         table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
         table.setFillsViewportHeight(true);
 
-        table.getColumnModel().getColumn(0).setPreferredWidth(50);
-        table.getColumnModel().getColumn(0).setMaxWidth(75);
-        table.getColumnModel().getColumn(1).setPreferredWidth(115);
-        table.getColumnModel().getColumn(1).setMaxWidth(150);
-        table.getColumnModel().getColumn(2).setPreferredWidth(260);
-        table.getColumnModel().getColumn(3).setPreferredWidth(280);
-        table.getColumnModel().getColumn(4).setPreferredWidth(260);
-        table.getColumnModel().getColumn(5).setPreferredWidth(300);
+        table.getColumnModel().getColumn(0).setPreferredWidth(45);
+        table.getColumnModel().getColumn(0).setMaxWidth(65);
+        table.getColumnModel().getColumn(1).setPreferredWidth(105);
+        table.getColumnModel().getColumn(1).setMaxWidth(135);
+        table.getColumnModel().getColumn(2).setPreferredWidth(60);
+        table.getColumnModel().getColumn(2).setMaxWidth(80);
+        table.getColumnModel().getColumn(3).setPreferredWidth(70);
+        table.getColumnModel().getColumn(3).setMaxWidth(95);
+        table.getColumnModel().getColumn(4).setPreferredWidth(230);
+        table.getColumnModel().getColumn(5).setPreferredWidth(250);
+        table.getColumnModel().getColumn(6).setPreferredWidth(230);
+        table.getColumnModel().getColumn(7).setPreferredWidth(260);
 
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -232,6 +276,9 @@ public class ScoutTab extends JPanel {
         JMenuItem sendRepeater = new JMenuItem("Send to Repeater");
         sendRepeater.addActionListener(e -> sendSelectedFindingToRepeater());
 
+        JMenuItem probeSelected = new JMenuItem("Probe Endpoint");
+        probeSelected.addActionListener(e -> probeSelectedFinding());
+
         JMenuItem copyFinding = new JMenuItem("Copy Finding");
         copyFinding.addActionListener(e -> {
             Finding f = getSelectedFinding();
@@ -252,6 +299,7 @@ public class ScoutTab extends JPanel {
         copyAllFiltered.addActionListener(e -> copyAllFilteredFindings());
 
         menu.add(sendRepeater);
+        menu.add(probeSelected);
         menu.addSeparator();
         menu.add(copyFinding);
         menu.add(copyResolvedUrl);
@@ -305,6 +353,11 @@ public class ScoutTab extends JPanel {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("Category:     ").append(f.category().label()).append('\n');
+        sb.append("HTTP Status:  ").append(f.probeStatus())
+                .append("  |  Length: ").append(f.probeLength()).append('\n');
+        if (!f.probeInfo().isBlank()) {
+            sb.append("Probe Info:   ").append(f.probeInfo()).append('\n');
+        }
         sb.append("Finding:      ").append(f.value()).append('\n');
         sb.append("Resolved URL: ").append(f.resolvedUrl()).append('\n');
         sb.append("Source URL:   ").append(f.sourceUrl()).append('\n');
@@ -345,6 +398,19 @@ public class ScoutTab extends JPanel {
         onSendToRepeater.accept(f);
     }
 
+    private void probeSelectedFinding() {
+        Finding f = getSelectedFinding();
+        if (f == null) {
+            setStatusMessage("Select a row first.");
+            return;
+        }
+        if (!f.hasHttpResolvedUrl()) {
+            setStatusMessage("Selected finding has no HTTP/HTTPS Resolved URL.");
+            return;
+        }
+        onProbeEndpoints.accept(List.of(f));
+    }
+
     private void copyAllFilteredFindings() {
         List<Finding> filtered = getFilteredFindings();
         if (filtered.isEmpty()) {
@@ -353,7 +419,11 @@ public class ScoutTab extends JPanel {
         }
         StringBuilder sb = new StringBuilder();
         for (Finding f : filtered) {
-            sb.append('[').append(f.category().label()).append("] ").append(f.value());
+            sb.append('[').append(f.category().label()).append(']');
+            if (!f.probeStatus().isBlank()) {
+                sb.append(" [").append(f.probeStatus()).append(']');
+            }
+            sb.append(' ').append(f.value());
             if (!f.resolvedUrl().isBlank()) {
                 sb.append(" -> ").append(f.resolvedUrl());
             }
@@ -370,16 +440,19 @@ public class ScoutTab extends JPanel {
             return;
         }
         JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new File("js-scout-findings.csv"));
+        chooser.setSelectedFile(new File("scout-findings.csv"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
-        StringBuilder csv = new StringBuilder("Category,Finding,Resolved URL,Source URL,Context\n");
+        StringBuilder csv = new StringBuilder("Category,Status,Length,Finding,Resolved URL,Source URL,Probe Info,Context\n");
         for (Finding f : filtered) {
             csv.append(escapeCsv(f.category().label())).append(',')
+                    .append(escapeCsv(f.probeStatus())).append(',')
+                    .append(escapeCsv(f.probeLength())).append(',')
                     .append(escapeCsv(f.value())).append(',')
                     .append(escapeCsv(f.resolvedUrl())).append(',')
                     .append(escapeCsv(f.sourceUrl())).append(',')
+                    .append(escapeCsv(f.probeInfo())).append(',')
                     .append(escapeCsv(f.context())).append('\n');
         }
         writeExportFile(chooser.getSelectedFile(), csv.toString());
@@ -388,16 +461,18 @@ public class ScoutTab extends JPanel {
     private void exportEndpointsTxt() {
         Set<String> lines = new LinkedHashSet<>();
         for (Finding f : getFilteredFindings()) {
-            if (f.category() == FindingCategory.ENDPOINT || f.category() == FindingCategory.SOURCEMAP) {
+            if (f.category() == FindingCategory.ENDPOINT
+                    || f.category() == FindingCategory.HTML_LINK
+                    || f.category() == FindingCategory.SOURCEMAP) {
                 lines.add(f.resolvedUrl().isBlank() ? f.value() : f.resolvedUrl());
             }
         }
         if (lines.isEmpty()) {
-            setStatusMessage("No endpoints/source maps in current filter.");
+            setStatusMessage("No endpoints/links/source maps in current filter.");
             return;
         }
         JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new File("js-scout-endpoints.txt"));
+        chooser.setSelectedFile(new File("scout-endpoints.txt"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
@@ -439,6 +514,14 @@ public class ScoutTab extends JPanel {
         return scanInlineScriptsBox.isSelected();
     }
 
+    public boolean isExtractHtmlLinks() {
+        return extractHtmlLinksBox.isSelected();
+    }
+
+    public boolean isAddToSiteMap() {
+        return addToSiteMapBox.isSelected();
+    }
+
     public void addFindings(List<Finding> findings) {
         if (findings == null || findings.isEmpty()) {
             return;
@@ -446,6 +529,13 @@ public class ScoutTab extends JPanel {
         SwingUtilities.invokeLater(() -> {
             tableModel.addFindings(findings);
             updateStats();
+        });
+    }
+
+    public void updateProbeResult(String resolvedUrl, String status, String length, String info) {
+        SwingUtilities.invokeLater(() -> {
+            tableModel.updateProbeResult(resolvedUrl, status, length, info);
+            updateDetailsForSelection();
         });
     }
 

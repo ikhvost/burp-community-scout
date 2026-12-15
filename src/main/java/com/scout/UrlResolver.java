@@ -1,12 +1,18 @@
-package com.jsscout;
+package com.scout;
 
 import java.net.URI;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Safe URI resolution and validation helpers without external dependencies.
  */
 public final class UrlResolver {
+
+    private static final Set<String> DESTRUCTIVE_PATH_SEGMENTS = Set.of(
+            "logout", "log-out", "signout", "sign-out", "logoff",
+            "delete", "destroy", "drop", "terminate", "revoke"
+    );
 
     private UrlResolver() {
     }
@@ -107,6 +113,53 @@ public final class UrlResolver {
             return hostA != null && hostB != null && hostA.equalsIgnoreCase(hostB);
         } catch (IllegalArgumentException e) {
             return false;
+        }
+    }
+
+    /**
+     * Checks whether an HTTP/HTTPS URL is safe for automated GET probing/crawling
+     * (blocks session-terminating or destructive path segments like /logout or /delete).
+     */
+    public static boolean isSafeToAutoRequest(String url) {
+        if (!isHttpUrl(url)) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(url.trim());
+            String path = uri.getPath();
+            if (path == null || path.isBlank()) {
+                return true;
+            }
+            String[] segments = path.toLowerCase(Locale.ROOT).split("/");
+            for (String seg : segments) {
+                if (!seg.isEmpty() && DESTRUCTIVE_PATH_SEGMENTS.contains(seg)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Returns {@code scheme://host[:port]} for an HTTP/HTTPS URL, or empty string if invalid.
+     */
+    public static String originOf(String url) {
+        if (!isHttpUrl(url)) {
+            return "";
+        }
+        try {
+            URI uri = URI.create(url.trim());
+            String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            int port = uri.getPort();
+            if (port > 0) {
+                return scheme + "://" + host + ":" + port;
+            }
+            return scheme + "://" + host;
+        } catch (IllegalArgumentException e) {
+            return "";
         }
     }
 

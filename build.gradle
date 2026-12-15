@@ -2,7 +2,7 @@ plugins {
     id 'java'
 }
 
-group = 'com.jsscout'
+group = 'com.scout'
 version = '1.0.0'
 
 repositories {
@@ -32,5 +32,5 @@ test {
 }
 
 jar {
-    archiveFileName = 'burp-community-js-scout.jar'
+    archiveFileName = 'burp-community-scout.jar'
 }
